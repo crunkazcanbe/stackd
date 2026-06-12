@@ -1,0 +1,19 @@
+[Unit]
+Description=Docker Stacks Startup Watchdog
+After=docker.service docker-direct.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=loveiznothin
+ExecStart=/bin/bash /usr/local/bin/docker-watchdog
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=infinity
+TimeoutStopSec=60
+KillSignal=SIGINT
+#OOMScoreAdjust=-1000
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

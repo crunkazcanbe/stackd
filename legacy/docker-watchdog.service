@@ -1,0 +1,11 @@
+[Unit]
+Description=Docker Watchdog Monitor
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/docker-watchdog
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

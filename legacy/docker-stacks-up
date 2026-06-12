@@ -1,0 +1,106 @@
+#!/bin/bash
+# ── Boot bring-up: START ONLY THE ALWAYS-ON CONTAINERS ────────────────────────
+# Per the user (2026-06-09): at boot, start ONLY the containers marked always-on
+# (sablier.enable=false), curated in ~/.config/stacks/stacks.yaml -> never_sleep.
+# Everything else stays OFF — it is NOT started-then-parked. On-demand services
+# wake later from the menu / Sablier / bellzloader on first use.
+#
+# Per container, escalate ONLY if it fails to come up, in this order:
+#   start  ->  recreate  ->  repair  ->  fix
+# (plain start first; recreate/repair/fix only happen when actually needed.)
+
+# ── Lock to prevent duplicate runs ───────────────────────────────────────────
+touch /tmp/docker-stacks-up.lock 2>/dev/null || true
+chmod 666 /tmp/docker-stacks-up.lock 2>/dev/null || true
+exec 200>/tmp/docker-stacks-up.lock
+flock -n 200 || { echo "Already running. Exiting."; exit 0; }
+[ -f /var/run/docker-manual-stop ] && { echo "Manual stacks operation in progress — skipping boot bring-up."; exit 0; }
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export TERM=dumb
+export NO_TTY=1
+export DOCKER_HOST=unix:///var/run/docker.sock
+# Run as root at boot — pin the config dir so load_doc() finds the user's
+# ~/.config/stacks/*.yaml (otherwise it resolves to /root/.config and reads nothing).
+export STACKS_CONFIG_DIR=/home/loveiznothin/.config/stacks
+LOG=/var/log/docker-stacks-up.log
+STACKS_CMD=/usr/local/bin/stacks
+
+exec > >(tee -a "$LOG") 2>&1
+log() { echo "[$(date '+%H:%M:%S')] $*"; }
+
+log "=== docker-stacks-up started (always-on containers only) ==="
+
+# ── Wait for docker-direct (routing/networks) ────────────────────────────────
+log "=== Waiting for docker-direct service ==="
+for i in $(seq 1 30); do
+    /bin/systemctl is-active --quiet docker-direct.service 2>/dev/null && { log "docker-direct ready"; break; }
+    sleep 2
+done
+
+# ── Wait for the docker daemon ───────────────────────────────────────────────
+log "=== Waiting for docker daemon ==="
+for i in $(seq 1 30); do
+    docker info >/dev/null 2>&1 && { log "docker ready"; break; }
+    sleep 2
+done
+
+# ── The BOSS LIST (the ONLY things that start at boot) ────────────────────────
+# Source of truth: ~/.config/stacks/boot.yaml -> boot_containers. This is its
+# OWN file, separate from stacks.yaml. Add/remove a name there to change what
+# boots. The watchdog reads the very same list.
+mapfile -t WANTED < <(python3 -c "import sys;sys.path.insert(0,'/usr/local/lib');import stacks_config as sc;print('\n'.join(sc.load_doc('boot').get('boot_containers',[])))" 2>/dev/null)
+if [ "${#WANTED[@]}" -eq 0 ]; then
+    log "!! boot.yaml boot_containers is empty — nothing to start. Check ~/.config/stacks/boot.yaml."
+    exit 0
+fi
+
+# vpngateway FIRST — the VPN proxies share its network namespace and cannot
+# start until it is up. Then the rest, de-duplicated.
+ORDERED=(vpngateway)
+for c in "${WANTED[@]}"; do [ "$c" = "vpngateway" ] || ORDERED+=("$c"); done
+
+is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]; }
+
+# Bring up ONE container, escalating ONLY if it does not come up.
+# Plain start handles the normal case (the container already exists); the
+# recreate/repair/fix steps fire only when a start genuinely fails.
+boot_one() {
+    local c="$1"
+    [ -f /var/run/docker-manual-stop ] && { log "Manual stacks op — yielding."; exit 0; }
+
+    # 1) plain start
+    docker start "$c" >> "$LOG" 2>&1
+    sleep 3
+    is_running "$c" && { log "  ✓ $c (start)"; return; }
+
+    # 2) recreate (force-rebuild this container from its compose definition)
+    log "  $c did not start -> recreate"
+    $STACKS_CMD up "$c" recreate >> "$LOG" 2>&1 || true
+    sleep 3
+    is_running "$c" && { log "  ✓ $c (recreate)"; return; }
+
+    # 3) repair (reconcile networks/IPs/routing without a full rebuild)
+    log "  $c still down -> repair"
+    $STACKS_CMD up "$c" repair >> "$LOG" 2>&1 || true
+    sleep 3
+    is_running "$c" && { log "  ✓ $c (repair)"; return; }
+
+    # 4) fix (deep reconcile: healthchecks, names, volumes, dynamics, ...)
+    log "  $c still down -> fix"
+    $STACKS_CMD up "$c" fix >> "$LOG" 2>&1 || true
+    sleep 3
+    is_running "$c" && { log "  ✓ $c (fix)"; return; }
+
+    log "  ✗ $c STILL DOWN after start/recreate/repair/fix"
+}
+
+log "===== Starting ${#ORDERED[@]} always-on containers (everything else stays OFF) ====="
+log "Always-on: ${ORDERED[*]}"
+for c in "${ORDERED[@]}"; do boot_one "$c"; done
+log "===== Always-on bring-up complete ====="
+
+# Health monitor for the always-on set (does not bring up on-demand stacks).
+/bin/systemctl start docker-watchdog.service 2>/dev/null || true
+log "=== docker-stacks-up complete: $(date) ==="
+exit 0

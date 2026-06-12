@@ -1,0 +1,18 @@
+[Unit]
+Description=stackd — bring up the 24/7 stacks (drives the stacks program)
+After=docker.service docker-direct.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=HOME=/root
+Environment=STACKD_CONFIG_DIR=/home/loveiznothin/.config/stackd
+ExecStart=/usr/local/bin/stackd boot
+TimeoutStartSec=7200
+OOMScoreAdjust=-1000
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

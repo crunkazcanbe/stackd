@@ -1,0 +1,25 @@
+[Unit]
+Description=stacks-up — boot ALL 24/7 stacks + watchdog, one config-driven service
+After=docker.service docker-direct.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=simple
+Environment=HOME=/root
+Environment=STACKD_CONFIG_DIR=/home/loveiznothin/.config/stackd
+# CRITICAL: stackd shells out to /usr/local/bin/stacks to start each service.
+# Without STACKS_CONFIG_DIR the stacks program falls back to $HOME/.config
+# (=/root, which has NO stacks.yaml) and reports every "Stack X.yml not found",
+# so NOTHING boots. Point it at the real config + stacks folder.
+Environment=STACKS_CONFIG_DIR=/home/loveiznothin/.config/stacks
+ExecStartPre=/usr/local/bin/stacks-up boot
+ExecStart=/usr/local/bin/stacks-up watch
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=7200
+OOMScoreAdjust=-1000
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=Bring up all Docker compose stacks
+After=docker.service docker-direct.service network-online.target
+# Wants (NOT Requires) so a docker.service restart can't drag this down mid-cycle.
+Wants=docker.service
+
+[Service]
+Environment=HOME=/home/loveiznothin
+Environment=XDG_CONFIG_HOME=/home/loveiznothin/.config
+Environment=STACKS_CONFIG_DIR=/home/loveiznothin/.config/stacks
+Type=oneshot
+# Stay "active" after a successful run so the MOTD shows stacks UP (not "down").
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/docker-stacks-up
+TimeoutStartSec=7200
+# OOM-immune: the kernel will never kill the boot bring-up to reclaim memory.
+OOMScoreAdjust=-1000
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

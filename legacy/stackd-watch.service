@@ -1,0 +1,18 @@
+[Unit]
+Description=stackd — watchdog keeping the 24/7 stacks alive
+After=stackd-boot.service
+Wants=stackd-boot.service
+
+[Service]
+Type=simple
+Environment=HOME=/root
+Environment=STACKD_CONFIG_DIR=/home/loveiznothin/.config/stackd
+ExecStart=/usr/local/bin/stackd watch
+Restart=always
+RestartSec=5
+OOMScoreAdjust=-800
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
